@@ -35,7 +35,7 @@ class CofrinhoTuiTest {
     fun amountRejectsLettersWithoutWritingExpense() = withTemporaryDirectory("cofrinho-tui-invalid-") { directory ->
         val database = directory.resolve("ledger.sqlite")
         writeLedger(database, Ledger("ledger", "BRL", 2))
-        val terminal = RecordingTerminal(listOf(character('n'), character('b'), character('a'), character('d'), tab(), tab(), tab(), tab(), enter(), character('q')))
+        val terminal = RecordingTerminal(listOf(character('n'), character('i'), character('b'), character('a'), character('d'), tab(), tab(), tab(), tab(), enter(), character('q')))
         CofrinhoTui(database, { terminal }, MutableClock("2026-11-03"), FakeBackupPort()).run()
         assertTrue(JdbcLedgerStore(database).read().expenses.isEmpty())
     }
@@ -65,9 +65,9 @@ class CofrinhoTuiTest {
         val database = directory.resolve("ledger.sqlite")
         writeLedger(database, Ledger("ledger", "BRL", 2))
         val keys = buildList {
-            add(character('r')); add(character('a'))
+            add(character('r')); add(character('a')); add(character('i'))
             "rent".forEach { add(character(it)) }
-            add(tab()); add(character('1')); add(character('0')); repeat(3) { add(tab()) }
+            add(tab()); add(character('i')); add(character('1')); add(character('0')); repeat(3) { add(tab()) }
             add(enter()); add(character('o')); repeat(2) { add(tab()) }; add(enter()); add(character('q'))
         }
         CofrinhoTui(database, { RecordingTerminal(keys) }, MutableClock("2026-11-03"), FakeBackupPort()).run()
@@ -162,7 +162,7 @@ class CofrinhoTuiTest {
     fun recurringOverrideClearAndStopUpdateSelectedExpenseWithVisibleFeedback() = withTemporaryDirectory("cofrinho-tui-actions-") { directory ->
         val database = directory.resolve("ledger.sqlite")
         writeLedger(database, recurringLedger())
-        val keys = listOf(character('r'), character('j'), character('o'), character('0'), tab(), tab(), enter(), character('x'), character('s'), arrowRight(), arrowLeft(), arrowLeft(), character('q'))
+        val keys = listOf(character('r'), character('j'), character('o'), character('i'), character('0'), tab(), tab(), enter(), character('x'), character('s'), arrowRight(), arrowLeft(), arrowLeft(), character('q'))
         val terminal = RecordingTerminal(keys)
         CofrinhoTui(database, { terminal }, MutableClock("2026-11-03"), FakeBackupPort()).run()
         val ledger = JdbcLedgerStore(database).read()
@@ -180,7 +180,7 @@ class CofrinhoTuiTest {
     fun overrideAcceptsReplacementAmountAndPersistsOnlyThatMonth() = withTemporaryDirectory("cofrinho-tui-override-") { directory ->
         val database = directory.resolve("ledger.sqlite")
         writeLedger(database, recurringLedger())
-        val keys = listOf(character('r'), character('o'), character('2'), character('5'), tab(), tab(), enter(), character('q'))
+        val keys = listOf(character('r'), character('o'), character('i'), character('2'), character('5'), tab(), tab(), enter(), character('q'))
         CofrinhoTui(database, { RecordingTerminal(keys) }, MutableClock("2026-11-03"), FakeBackupPort()).run()
         val ledger = JdbcLedgerStore(database).read()
         val saved = ledger.recurringExpenseOverrides.single()
@@ -195,10 +195,72 @@ class CofrinhoTuiTest {
         val database = directory.resolve("ledger.sqlite")
         val ledger = recurringLedger()
         writeLedger(database, ledger, TransferState(handedOff = true))
-        val terminal = RecordingTerminal(listOf(character('r'), character('o'), character('x'), character('s'), character('q')))
+        val terminal = RecordingTerminal(listOf(character('r'), character('o'), character('x'), character('s'), character('u'), character('q')))
         CofrinhoTui(database, { terminal }, MutableClock("2026-11-03"), FakeBackupPort()).run()
         assertTrue(terminal.frames.takeLast(3).all { it.contains("Ledger is handed off") })
         assertEquals(ledger, JdbcLedgerStore(database).read())
+    }
+
+    @Test
+    fun stoppedExpenseExplainsZeroAndUndoRestoresDecemberAfterReopening() = withTemporaryDirectory("cofrinho-tui-undo-stop-") { directory ->
+        val database = directory.resolve("ledger.sqlite")
+        val stopped = recurringLedger().copy(recurringExpenses = listOf(RecurringExpense("rent", "Rent", "2026-12"), RecurringExpense("utilities", "Utilities")))
+        writeLedger(database, stopped)
+        val terminal = RecordingTerminal(listOf(character('r'), arrowRight(), character('o'), character('c'), character('s'), character('u'), character('q')))
+        CofrinhoTui(database, { terminal }, MutableClock("2026-11-17"), FakeBackupPort()).run()
+        assertTrue(terminal.frames.any { it.rows[6].orEmpty().contains("stopped 2026-12") })
+        assertTrue(terminal.frames.any { it.contains("press u to undo stop first") })
+        assertTrue(terminal.frames.any { it.contains("Already stopped from 2026-12") })
+        assertTrue(terminal.frames.last().contains("Stop undone; recurrence restored from 2026-12"))
+        assertTrue(terminal.frames.last().rows.getValue(6).contains("100.00"))
+        assertFalse(terminal.transcript().contains("Override one month"))
+        assertFalse(terminal.transcript().contains("Change recurring expense"))
+        val reopened = RecordingTerminal(listOf(character('r'), character('q')))
+        CofrinhoTui(database, { reopened }, MutableClock("2026-12-17"), FakeBackupPort()).run()
+        assertTrue(reopened.frames.last().rows.getValue(6).contains("100.00"))
+        assertEquals(null, JdbcLedgerStore(database).read().recurringExpenses.single { it.id == "rent" }.stoppedFromMonth)
+    }
+
+    @Test
+    fun variableFormNavigatesWithJkAndStillAcceptsJkInDescriptions() = withTemporaryDirectory("cofrinho-tui-variable-jk-") { directory ->
+        val database = directory.resolve("ledger.sqlite")
+        writeLedger(database, Ledger("ledger", "BRL", 2))
+        val keys = buildList {
+            add(character('n')); add(character('j')); add(character('k')); add(enter())
+            "12".forEach { add(character(it)) }
+            add(character('j')); add(enter()); "jacket".forEach { add(character(it)) }; add(escape())
+            add(character('k')); repeat(4) { add(character('j')) }; add(enter()); add(character('q'))
+        }
+        val terminal = RecordingTerminal(keys)
+        CofrinhoTui(database, { terminal }, MutableClock("2026-11-17"), FakeBackupPort()).run()
+        val expense = JdbcLedgerStore(database).read().expenses.single()
+        assertEquals(1200L, expense.amountMinor)
+        assertEquals("jacket", expense.description)
+        assertTrue(terminal.frames.any { it.contains("NAV · jk") && it.boldRows == setOf(5) })
+        assertTrue(terminal.frames.any { it.contains("EDIT · type text") && it.boldRows == setOf(5) })
+    }
+
+    @Test
+    fun recurringFormNavigatesWithJkAndCarriesNovemberAmountIntoDecember() = withTemporaryDirectory("cofrinho-tui-recurring-jk-") { directory ->
+        val database = directory.resolve("ledger.sqlite")
+        writeLedger(database, Ledger("ledger", "BRL", 2))
+        val keys = buildList {
+            add(character('r')); add(character('a')); add(character('j')); add(character('k')); add(enter())
+            "jacket".forEach { add(character(it)) }; add(escape()); add(character('j')); add(enter())
+            "2000".forEach { add(character(it)) }; add(character('k')); repeat(4) { add(character('j')) }; add(enter())
+            add(arrowRight()); add(character('o')); add(character('k')); add(character('j')); add(enter())
+            "1900".forEach { add(character(it)) }; repeat(2) { add(character('j')) }; add(enter()); add(character('q'))
+        }
+        val terminal = RecordingTerminal(keys)
+        CofrinhoTui(database, { terminal }, MutableClock("2026-11-17"), FakeBackupPort()).run()
+        assertTrue(terminal.frames.any { it.contains("Recurring expenses · 2026-12") && it.rows.getValue(6).contains("2000.00") })
+        assertTrue(terminal.frames.last().rows.getValue(6).contains("1900.00"))
+        val ledger = JdbcLedgerStore(database).read()
+        assertEquals("jacket", ledger.recurringExpenses.single().name)
+        assertEquals(200000L, ledger.recurringExpenseSchedules.single().amountMinor)
+        assertEquals("2026-11", ledger.recurringExpenseSchedules.single().startsMonth)
+        assertEquals(190000L, ledger.recurringExpenseOverrides.single().amountMinor)
+        assertEquals("2026-12", ledger.recurringExpenseOverrides.single().budgetMonth)
     }
 }
 
@@ -259,7 +321,7 @@ private fun writeLedger(path: Path, ledger: Ledger, state: TransferState = Trans
 }
 
 private fun setupAndSaveKeys(amount: String): List<TerminalKey> = buildList {
-    add(tab()); add(tab()); add(enter()); add(character('n')); amount.forEach { add(character(it)) }; repeat(4) { add(tab()) }; add(enter()); add(character('q'))
+    add(tab()); add(tab()); add(enter()); add(character('n')); add(character('i')); amount.forEach { add(character(it)) }; repeat(4) { add(tab()) }; add(enter()); add(character('q'))
 }
 
 private fun character(value: Char): TerminalKey = TerminalKey(TerminalKeyKind.CHARACTER, value)

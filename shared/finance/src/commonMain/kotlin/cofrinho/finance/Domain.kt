@@ -57,7 +57,10 @@ data class ResolvedRecurringExpense(
     val budgetMonth: String,
     val amountMinor: Long,
     val paymentMethod: PaymentMethod,
-)
+    val stoppedFromMonth: String? = null,
+) {
+    val isStopped: Boolean get() = stoppedFromMonth?.let { CalendarRules.compareMonths(budgetMonth, it) >= 0 } ?: false
+}
 
 data class Ledger(
     val id: String,

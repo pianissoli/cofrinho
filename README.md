@@ -164,9 +164,16 @@ In the TUI, the selected row, field, or button is bold. Press `r` to manage
 recurring expenses and select an item with arrows or `j`/`k`. `o` overrides its
 amount for the displayed month (`0` skips that month); `x` clears that month's
 override and restores the schedule; `s` stops it from the displayed month onward,
-preserving previous months. In change/override forms, typing an amount replaces
-the prefilled value; Backspace edits the existing value. Use Tab to focus Save
-and Enter to apply the change. Success and read-only errors appear below the list.
+preserving previous months. Stopped items show their stop month. `u` undoes that
+stop, restoring recurrence and saved overrides from the original stop month.
+Overrides cannot take effect on a stopped month; undo the stop first.
+
+Expense and recurring forms open in NAV mode: use `j`/`k`, arrows, or Tab to move
+focus. Press `i` or Enter to edit a field and Enter or Escape to finish editing.
+In EDIT mode, names and descriptions accept `j`/`k` as letters; `j`/`k` still move
+focus from numeric fields. In change/override forms, typing an amount replaces
+the prefilled value; Backspace edits the existing value. Focus Save and press
+Enter to apply the change. Success and read-only errors appear below the list.
 
 ```text
 cofrinho

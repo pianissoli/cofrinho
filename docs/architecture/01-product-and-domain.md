@@ -44,6 +44,9 @@ A recurring expense has a name and optional stop month. Its schedule contains a
 positive monthly amount, effective month, and payment method. A monthly override
 replaces the amount and zero skips that month. Payment-method changes are made
 through a new effective schedule. Stop takes effect from the selected month.
+The UI shows the stop month. Undoing a stop restores schedules and saved overrides
+from that original cutoff onward. New overrides for stopped months are rejected;
+the stop must first be undone explicitly.
 
 For recurring expense `e` and month `m`, resolve zero if stopped by `m`; otherwise
 find the latest schedule starting on or before `m`, then apply that month's

@@ -141,10 +141,10 @@ class CofrinhoTui(
         if (recurring.isEmpty()) line(6, "No recurring expenses.")
         recurring.drop(recurringViewportStart).take(capacity).forEachIndexed { index, expense ->
             val selected = index + recurringViewportStart == selectedRecurring
-            val marker = if (selected) ">" else " "
-            line(6 + index, "$marker ${expense.name.padEnd(20)} ${money(expense.amountMinor).padStart(12)} / month ${expense.paymentMethod.name.lowercase()}", selected)
+            frame.recurringRow(6 + index, expense, money(expense.amountMinor), selected)
         }
         frame.actions("a add · c change · o override month · x clear override · s stop this month")
+        line(frame.size.rows - 3, "u undo stop (restores from original stop month)")
         frame.notice(notice)
         footer("↑↓/jk select · ←→/hl month · Escape overview · q quit")
     }
@@ -155,17 +155,7 @@ class CofrinhoTui(
     }
     private fun renderExpense() {
         val draft = form ?: return
-        line(2, "New expense")
-        field(4, "Amount", draft.amount, draft.focus == 0)
-        field(5, "Description", draft.description, draft.focus == 1)
-        field(6, "Date", draft.date, draft.focus == 2)
-        field(7, "Payment", draft.payment.name.lowercase(), draft.focus == 3)
-        frame.button(9, "Save", draft.focus == 4)
-        frame.button(10, "Cancel", draft.focus == 5)
-        line(12, "Default date is today at save; default payment is credit.")
-        if (draft.confirmation) line(14, "Discard edited expense? Press y to discard or n to continue.")
-        footer("Tab focus · Enter confirm · Escape cancel · type in focused field")
-        if (draft.error != null) line(15, "Error: ${draft.error}")
+        frame.expenseForm(draft)
     }
     private fun handle(key: TerminalKey?) {
         if (key == null || key.kind == TerminalKeyKind.EOF) return stop()
@@ -216,6 +206,7 @@ class CofrinhoTui(
             key.isCharacter('o') -> openRecurringOverride(recurring)
             key.isCharacter('x') -> clearRecurringOverride(recurring)
             key.isCharacter('s') -> stopRecurring(recurring)
+            key.isCharacter('u') -> undoRecurringStop(recurring)
         }
     }
 
@@ -234,6 +225,7 @@ class CofrinhoTui(
         try {
             val activeSession = session ?: return
             activeSession.requireEditable()
+            requireActiveRecurring(selected)
             recurringForm = RecurringDraft(
                 RecurringFormMode.CHANGE,
                 selected.id,
@@ -252,6 +244,7 @@ class CofrinhoTui(
         try {
             val activeSession = session ?: return
             activeSession.requireEditable()
+            requireActiveRecurring(selected)
             recurringForm = RecurringDraft(
                 RecurringFormMode.OVERRIDE,
                 selected.id,
@@ -264,18 +257,34 @@ class CofrinhoTui(
         }
     }
 
+    private fun requireActiveRecurring(expense: cofrinho.finance.ResolvedRecurringExpense) {
+        check(!expense.isStopped) { "Stopped from ${expense.stoppedFromMonth}; press u to undo stop first; expected active expense." }
+    }
+
     private fun clearRecurringOverride(items: List<cofrinho.finance.ResolvedRecurringExpense>) {
         val selected = items.getOrNull(selectedRecurring) ?: return
-        runRecurringMutation("Override cleared for ${month}; scheduled amount restored") { service ->
+        val result = if (selected.isStopped) "still stopped from ${selected.stoppedFromMonth}; u undoes stop" else "scheduled amount restored"
+        runRecurringMutation("Override cleared for ${month}; $result") { service ->
             service.clearRecurringExpenseOverride(selected.id, month.toString())
         }
     }
 
     private fun stopRecurring(items: List<cofrinho.finance.ResolvedRecurringExpense>) {
         val selected = items.getOrNull(selectedRecurring) ?: return
+        if (selected.isStopped) {
+            notice = "Already stopped from ${selected.stoppedFromMonth}; press u to undo stop."
+            return
+        }
         val fromMonth = month.toString()
         runRecurringMutation("Recurring expense stopped from $fromMonth") { service ->
             service.stopRecurringExpense(selected.id, fromMonth)
+        }
+    }
+
+    private fun undoRecurringStop(items: List<cofrinho.finance.ResolvedRecurringExpense>) {
+        val selected = items.getOrNull(selectedRecurring) ?: return
+        runRecurringMutation("Stop undone; recurrence restored from ${selected.stoppedFromMonth}") { service ->
+            service.undoRecurringExpenseStop(selected.id)
         }
     }
 
@@ -297,18 +306,7 @@ class CofrinhoTui(
 
     private fun renderRecurringForm() {
         val draft = recurringForm ?: return
-        line(2, when (draft.mode) { RecurringFormMode.ADD -> "New recurring expense"; RecurringFormMode.CHANGE -> "Change recurring expense"; RecurringFormMode.OVERRIDE -> "Override one month" })
-        if (draft.mode == RecurringFormMode.ADD) field(4, "Name", draft.name, draft.focus == 0)
-        field(5, "Amount", draft.amount, draft.focus == if (draft.mode == RecurringFormMode.ADD) 1 else 0)
-        field(6, if (draft.mode == RecurringFormMode.OVERRIDE) "Budget month" else "Starting month", draft.fromMonth, draft.focus == if (draft.mode == RecurringFormMode.ADD) 2 else 1)
-        if (draft.mode != RecurringFormMode.OVERRIDE) field(7, "Payment", draft.payment.name.lowercase(), draft.focus == if (draft.mode == RecurringFormMode.ADD) 3 else 2)
-        val saveFocus = draft.focusCount - 2
-        val cancelFocus = draft.focusCount - 1
-        frame.button(9, "Save", draft.focus == saveFocus)
-        frame.button(10, "Cancel", draft.focus == cancelFocus)
-        line(12, if (draft.mode == RecurringFormMode.ADD) "Enter the monthly amount." else "Type to replace amount · Backspace to edit · Override 0 skips this month.")
-        footer("Tab focus · Enter confirm · Escape cancel · type in focused field")
-        if (draft.error != null) line(15, "Error: ${draft.error}")
+        frame.recurringForm(draft)
     }
 
     private fun handleRecurringForm(key: TerminalKey) {
@@ -316,23 +314,24 @@ class CofrinhoTui(
         val paymentFocus = if (draft.mode == RecurringFormMode.OVERRIDE) -1 else if (draft.mode == RecurringFormMode.ADD) 3 else 2
         val saveFocus = draft.focusCount - 2
         val cancelFocus = draft.focusCount - 1
-        val navigationFocus = if (paymentFocus >= 0) paymentFocus else saveFocus
+        val step = key.focusStep(draft.editing && draft.mode == RecurringFormMode.ADD && draft.focus == 0)
+        if (step != 0) {
+            draft.focus = (draft.focus + step + draft.focusCount) % draft.focusCount
+            draft.editing = false
+            return
+        }
         when {
-            key.kind == TerminalKeyKind.TAB -> draft.focus = (draft.focus + 1) % draft.focusCount
-            key.kind == TerminalKeyKind.BACKTAB -> draft.focus = (draft.focus + draft.focusCount - 1) % draft.focusCount
+            draft.editing && (key.kind == TerminalKeyKind.ESCAPE || key.kind == TerminalKeyKind.ENTER) -> draft.editing = false
+            !draft.editing && draft.focus < saveFocus && draft.focus != paymentFocus && (key.isCharacter('i') || key.kind == TerminalKeyKind.ENTER) -> draft.editing = true
             key.kind == TerminalKeyKind.LEFT && draft.focus == paymentFocus -> { draft.payment = PaymentMethod.DEBIT; draft.paymentTouched = true }
             key.kind == TerminalKeyKind.RIGHT && draft.focus == paymentFocus -> { draft.payment = PaymentMethod.CREDIT; draft.paymentTouched = true }
             key.isCharacter('h') && draft.focus == paymentFocus -> { draft.payment = PaymentMethod.DEBIT; draft.paymentTouched = true }
             key.isCharacter('l') && draft.focus == paymentFocus -> { draft.payment = PaymentMethod.CREDIT; draft.paymentTouched = true }
-            key.isCharacter('k') && draft.focus >= navigationFocus -> draft.focus = (draft.focus + draft.focusCount - 1) % draft.focusCount
-            key.isCharacter('j') && draft.focus >= navigationFocus -> draft.focus = (draft.focus + 1) % draft.focusCount
-            key.kind == TerminalKeyKind.UP -> draft.focus = (draft.focus + draft.focusCount - 1) % draft.focusCount
-            key.kind == TerminalKeyKind.DOWN -> draft.focus = (draft.focus + 1) % draft.focusCount
             key.kind == TerminalKeyKind.ESCAPE -> { recurringForm = null; screen = TuiScreen.RECURRING }
             key.kind == TerminalKeyKind.ENTER && draft.focus == saveFocus -> saveRecurring(draft)
             key.kind == TerminalKeyKind.ENTER && draft.focus == cancelFocus -> { recurringForm = null; screen = TuiScreen.RECURRING }
-            key.kind == TerminalKeyKind.BACKSPACE -> draft.backspace()
-            key.kind == TerminalKeyKind.CHARACTER -> draft.append(key.character ?: return, session?.store?.read()?.currencyScale ?: 2)
+            key.kind == TerminalKeyKind.BACKSPACE && draft.editing -> draft.backspace()
+            key.kind == TerminalKeyKind.CHARACTER && (draft.editing || draft.focus == paymentFocus) -> draft.append(key.character ?: return, session?.store?.read()?.currencyScale ?: 2)
         }
     }
 
@@ -401,23 +400,25 @@ class CofrinhoTui(
 
     private fun handleExpense(key: TerminalKey) {
         val draft = form ?: return
+        if (draft.confirmation) return handleDiscardConfirmation(draft, key)
+        val step = key.focusStep(draft.editing && draft.focus == 1)
+        if (step != 0) {
+            draft.focus = (draft.focus + step + 6) % 6
+            draft.editing = false
+            return
+        }
         when {
-            draft.confirmation -> handleDiscardConfirmation(draft, key)
-            key.kind == TerminalKeyKind.TAB -> draft.focus = (draft.focus + 1) % 6
-            key.kind == TerminalKeyKind.BACKTAB -> draft.focus = (draft.focus + 5) % 6
+            draft.editing && (key.kind == TerminalKeyKind.ESCAPE || key.kind == TerminalKeyKind.ENTER) -> draft.editing = false
+            !draft.editing && draft.focus < 3 && (key.isCharacter('i') || key.kind == TerminalKeyKind.ENTER) -> draft.editing = true
             key.kind == TerminalKeyKind.LEFT && draft.focus == 3 -> draft.changePayment(PaymentMethod.DEBIT)
             key.kind == TerminalKeyKind.RIGHT && draft.focus == 3 -> draft.changePayment(PaymentMethod.CREDIT)
             key.isCharacter('h') && draft.focus == 3 -> draft.changePayment(PaymentMethod.DEBIT)
             key.isCharacter('l') && draft.focus == 3 -> draft.changePayment(PaymentMethod.CREDIT)
-            key.isCharacter('k') && draft.focus >= 3 -> draft.focus = (draft.focus + 5) % 6
-            key.isCharacter('j') && draft.focus >= 3 -> draft.focus = (draft.focus + 1) % 6
-            key.kind == TerminalKeyKind.UP -> draft.focus = (draft.focus + 5) % 6
-            key.kind == TerminalKeyKind.DOWN -> draft.focus = (draft.focus + 1) % 6
             key.kind == TerminalKeyKind.ESCAPE -> requestDiscard(draft)
             key.kind == TerminalKeyKind.ENTER && draft.focus == 4 -> saveExpense(draft)
             key.kind == TerminalKeyKind.ENTER && draft.focus == 5 -> requestDiscard(draft)
-            key.kind == TerminalKeyKind.BACKSPACE -> draft.backspace()
-            key.kind == TerminalKeyKind.CHARACTER -> draft.append(key.character ?: return, session?.store?.read()?.currencyScale ?: 2)
+            key.kind == TerminalKeyKind.BACKSPACE && draft.editing -> draft.backspace()
+            key.kind == TerminalKeyKind.CHARACTER && (draft.editing || draft.focus == 3) -> draft.append(key.character ?: return, session?.store?.read()?.currencyScale ?: 2)
         }
     }
 

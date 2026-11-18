@@ -73,7 +73,10 @@ class LedgerService(
         CalendarRules.requireMonth(month)
         if (amountMinor < 0) throw FinanceException("Invalid recurring expense override '$amountMinor'; expected zero or positive minor units")
         val ledger = store.read()
-        requireRecurringExpense(ledger, id)
+        val recurring = requireRecurringExpense(ledger, id)
+        if (recurring.stoppedFromMonth?.let { CalendarRules.compareMonths(month, it) >= 0 } == true) {
+            throw FinanceException("Recurring expense '$id' is stopped from '${recurring.stoppedFromMonth}'; expected an active month for override '$month'. Undo the stop first.")
+        }
         if (resolveRecurringSchedule(ledger, id, month) == null) {
             throw FinanceException("Invalid recurring expense override month '$month'; expected a month on or after the first schedule")
         }
@@ -92,6 +95,13 @@ class LedgerService(
         CalendarRules.requireMonth(fromMonth)
         requireRecurringExpense(store.read(), id)
         update { ledger -> ledger.copy(recurringExpenses = ledger.recurringExpenses.map { if (it.id == id) it.copy(stoppedFromMonth = fromMonth) else it }) }
+    }
+
+    /** Restores recurrence from its original stop month. Example: service.undoRecurringExpenseStop("rent"). */
+    fun undoRecurringExpenseStop(id: String) {
+        val recurring = requireRecurringExpense(store.read(), id)
+        if (recurring.stoppedFromMonth == null) throw FinanceException("Recurring expense '$id' has no stop month; expected a stopped recurring expense")
+        update { ledger -> ledger.copy(recurringExpenses = ledger.recurringExpenses.map { if (it.id == id) it.copy(stoppedFromMonth = null) else it }) }
     }
 
     fun resolvedRecurringExpenses(month: String): List<ResolvedRecurringExpense> {
@@ -157,7 +167,7 @@ class LedgerService(
     private fun resolvedRecurringExpenses(ledger: Ledger, month: String): List<ResolvedRecurringExpense> = ledger.recurringExpenses.map { expense ->
         val amount = resolveRecurringAmount(ledger, expense.id, month)
         val schedule = resolveRecurringSchedule(ledger, expense.id, month)
-        ResolvedRecurringExpense(expense.id, expense.name, month, amount, schedule?.paymentMethod ?: PaymentMethod.CREDIT)
+        ResolvedRecurringExpense(expense.id, expense.name, month, amount, schedule?.paymentMethod ?: PaymentMethod.CREDIT, expense.stoppedFromMonth)
     }
 
     private fun resolveRecurringAmount(ledger: Ledger, id: String, month: String): Long {
@@ -188,9 +198,8 @@ class LedgerService(
         if (ledger.sources.none { it.id == sourceId }) throw FinanceException("Unknown income source '$sourceId'; expected a registered source ID")
     }
 
-    private fun requireRecurringExpense(ledger: Ledger, id: String) {
-        if (ledger.recurringExpenses.none { it.id == id }) throw FinanceException("Unknown recurring expense '$id'; expected a registered recurring expense ID")
-    }
+    private fun requireRecurringExpense(ledger: Ledger, id: String): RecurringExpense = ledger.recurringExpenses.find { it.id == id }
+        ?: throw FinanceException("Unknown recurring expense '$id'; expected a registered recurring expense ID")
 
     private fun requireName(name: String, label: String) {
         if (name.trim().isEmpty()) throw FinanceException("Invalid $label '$name'; expected a nonempty name")

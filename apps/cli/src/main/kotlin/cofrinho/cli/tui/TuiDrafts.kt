@@ -31,6 +31,7 @@ internal class ExpenseDraft(today: String) {
     var date: String = today
     var payment: PaymentMethod = PaymentMethod.CREDIT
     var focus: Int = 0
+    var editing: Boolean = false
     var dateTouched: Boolean = false
     var dirty: Boolean = false
     var confirmation: Boolean = false
@@ -92,6 +93,7 @@ internal class RecurringDraft(
     var payment: PaymentMethod = initialPayment
     var paymentTouched: Boolean = false
     var focus: Int = 0
+    var editing: Boolean = false
     var error: String? = null
     private var replaceInitialAmount: Boolean = initialAmount.isNotEmpty()
 
@@ -163,3 +165,11 @@ internal class RecurringDraft(
 
 internal fun TerminalKey.isCharacter(expected: Char): Boolean =
     kind == TerminalKeyKind.CHARACTER && character?.equals(expected, true) == true
+
+internal fun TerminalKey.focusStep(editingText: Boolean): Int = when {
+    kind == TerminalKeyKind.TAB || kind == TerminalKeyKind.DOWN -> 1
+    kind == TerminalKeyKind.BACKTAB || kind == TerminalKeyKind.UP -> -1
+    !editingText && isCharacter('j') -> 1
+    !editingText && isCharacter('k') -> -1
+    else -> 0
+}

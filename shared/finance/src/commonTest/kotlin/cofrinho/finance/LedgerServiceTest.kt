@@ -3,6 +3,8 @@ package cofrinho.finance
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 private class FakeStore(private var ledger: Ledger) : LedgerStore {
     override fun read(): Ledger = ledger
@@ -89,6 +91,64 @@ class LedgerServiceTest {
         assertEquals(100_000, service.summary("2026-11").recurringMinor)
         assertEquals(120_000, service.summary("2026-12").recurringMinor)
         assertEquals(0, service.summary("2027-02").recurringMinor)
+    }
+
+    @Test
+    fun novemberExpenseCarriesIntoDecemberUntilExplicitlyStopped() {
+        val store = FakeStore(Ledger("ledger", "BRL", 2))
+        val service = LedgerService(store, FakeClock("2026-11-17"), FakeIds())
+        val expense = service.addRecurringExpense("Rent", 200_000, "2026-11")
+        assertEquals(200_000, service.summary("2026-12").recurringMinor)
+        service.stopRecurringExpense(expense.id, "2026-12")
+        assertEquals(200_000, service.summary("2026-11").recurringMinor)
+        assertEquals(0, service.summary("2026-12").recurringMinor)
+        assertFalse(service.resolvedRecurringExpenses("2026-11").single().isStopped)
+        assertTrue(service.resolvedRecurringExpenses("2026-12").single().isStopped)
+        assertEquals("2026-12", service.resolvedRecurringExpenses("2026-12").single().stoppedFromMonth)
+    }
+
+    @Test
+    fun overrideAfterStopIsRejectedWithoutSavingAnIneffectiveOverride() {
+        val store = FakeStore(Ledger("ledger", "BRL", 2))
+        val service = LedgerService(store, FakeClock("2026-11-17"), FakeIds())
+        val expense = service.addRecurringExpense("Rent", 200_000, "2026-11")
+        service.stopRecurringExpense(expense.id, "2026-12")
+        val before = store.read()
+        val error = assertFailsWith<FinanceException> { service.overrideRecurringExpense(expense.id, "2026-12", 200_000) }
+        assertTrue(error.message.orEmpty().contains("Undo the stop first"))
+        assertEquals(before, store.read())
+        service.overrideRecurringExpense(expense.id, "2026-11", 150_000)
+        assertEquals(150_000, service.summary("2026-11").recurringMinor)
+    }
+
+    @Test
+    fun undoStopRestoresSchedulesAndExistingMonthlyOverrides() {
+        val store = FakeStore(Ledger("ledger", "BRL", 2))
+        val service = LedgerService(store, FakeClock("2026-11-17"), FakeIds())
+        val expense = service.addRecurringExpense("Rent", 200_000, "2026-11")
+        service.overrideRecurringExpense(expense.id, "2026-12", 150_000)
+        service.stopRecurringExpense(expense.id, "2026-12")
+        val schedules = store.read().recurringExpenseSchedules
+        val overrides = store.read().recurringExpenseOverrides
+        service.undoRecurringExpenseStop(expense.id)
+        assertEquals(200_000, service.summary("2026-11").recurringMinor)
+        assertEquals(150_000, service.summary("2026-12").recurringMinor)
+        assertEquals(200_000, service.summary("2027-01").recurringMinor)
+        assertEquals(schedules, store.read().recurringExpenseSchedules)
+        assertEquals(overrides, store.read().recurringExpenseOverrides)
+        service.overrideRecurringExpense(expense.id, "2026-12", 175_000)
+        assertEquals(175_000, service.summary("2026-12").recurringMinor)
+    }
+
+    @Test
+    fun undoStopRejectsMissingOrAlreadyActiveExpenses() {
+        val store = FakeStore(Ledger("ledger", "BRL", 2))
+        val service = LedgerService(store, FakeClock("2026-11-17"), FakeIds())
+        val expense = service.addRecurringExpense("Rent", 200_000, "2026-11")
+        val before = store.read()
+        assertFailsWith<FinanceException> { service.undoRecurringExpenseStop("missing") }
+        assertFailsWith<FinanceException> { service.undoRecurringExpenseStop(expense.id) }
+        assertEquals(before, store.read())
     }
 
     @Test

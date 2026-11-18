@@ -2,6 +2,9 @@ package cofrinho.cli
 
 import cofrinho.cli.tui.RecurringDraft
 import cofrinho.cli.tui.RecurringFormMode
+import cofrinho.cli.tui.TerminalKey
+import cofrinho.cli.tui.TerminalKeyKind
+import cofrinho.cli.tui.focusStep
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -42,5 +45,18 @@ class RecurringDraftTest {
         draft.append('5', 2)
         assertEquals("2026-12", draft.fromMonth)
         assertEquals("5", draft.amount)
+    }
+
+    @Test
+    fun jkMoveFocusExceptWhileEditingText() {
+        val down = TerminalKey(TerminalKeyKind.CHARACTER, 'j')
+        val up = TerminalKey(TerminalKeyKind.CHARACTER, 'k')
+        assertEquals(1, down.focusStep(false))
+        assertEquals(-1, up.focusStep(false))
+        assertEquals(0, down.focusStep(true))
+        assertEquals(0, up.focusStep(true))
+        assertEquals(1, TerminalKey(TerminalKeyKind.TAB).focusStep(true))
+        assertEquals(-1, TerminalKey(TerminalKeyKind.UP).focusStep(true))
+        assertEquals(0, TerminalKey(TerminalKeyKind.ENTER).focusStep(false))
     }
 }
