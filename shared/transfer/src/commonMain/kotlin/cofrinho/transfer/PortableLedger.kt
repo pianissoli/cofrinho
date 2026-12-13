@@ -6,8 +6,10 @@ import cofrinho.finance.FinanceException
 import cofrinho.finance.IncomeOverride
 import cofrinho.finance.IncomeSchedule
 import cofrinho.finance.IncomeSource
+import cofrinho.finance.InvestmentSchedule
 import cofrinho.finance.Ledger
 import cofrinho.finance.PaymentMethod
+import cofrinho.finance.RateRules
 import cofrinho.finance.RecurringExpense
 import cofrinho.finance.RecurringExpenseOverride
 import cofrinho.finance.RecurringExpenseSchedule
@@ -44,6 +46,15 @@ data class PortableRecurringExpense(
     val id: String,
     val name: String,
     @SerialName("stopped_from_month") val stoppedFromMonth: String? = null,
+    @SerialName("charge_day") val chargeDay: Int? = null,
+)
+
+/** Format 3 only. Example: PortableInvestmentSchedule("id", "2026-12", 2100). */
+@Serializable
+data class PortableInvestmentSchedule(
+    val id: String,
+    @SerialName("starts_month") val startsMonth: String,
+    @SerialName("rate_basis_points") val rateBasisPoints: Int,
 )
 
 @Serializable
@@ -88,6 +99,8 @@ data class PortableLedger(
     @SerialName("recurring_expense_schedules") val recurringExpenseSchedules: List<PortableRecurringExpenseSchedule>,
     @SerialName("recurring_expense_overrides") val recurringExpenseOverrides: List<PortableRecurringExpenseOverride>,
     val expenses: List<PortableExpense>,
+    // Absent in format 2 files exported by releases up to 0.1.6.
+    @SerialName("investment_schedules") val investmentSchedules: List<PortableInvestmentSchedule> = emptyList(),
 )
 
 object PortableLedgerCodec {
@@ -103,11 +116,11 @@ object PortableLedgerCodec {
         json.decodeFromString<PortableLedger>(contents).also(::validate)
     } catch (error: Exception) {
         if (error is FinanceException) throw error
-        throw FinanceException("Invalid .cofrinho file '${error.message}'; expected format version 2")
+        throw FinanceException("Invalid .cofrinho file '${error.message}'; expected format version 2 or 3")
     }
 
     fun snapshot(ledger: Ledger, checkpointId: String, parentCheckpointId: String?, exportedAt: String): PortableLedger = PortableLedger(
-        formatVersion = 2,
+        formatVersion = CURRENT_FORMAT,
         ledgerId = ledger.id,
         checkpointId = checkpointId,
         parentCheckpointId = parentCheckpointId,
@@ -121,6 +134,7 @@ object PortableLedgerCodec {
         recurringExpenseSchedules = ledger.recurringExpenseSchedules.map(::recurringSchedule),
         recurringExpenseOverrides = ledger.recurringExpenseOverrides.map(::recurringOverride),
         expenses = ledger.expenses.map(::expense),
+        investmentSchedules = ledger.investmentSchedules.map(::investmentSchedule),
     )
 
     fun ledger(snapshot: PortableLedger): Ledger {
@@ -132,15 +146,16 @@ object PortableLedgerCodec {
             sources = snapshot.sources.map { IncomeSource(it.id, it.name, it.stoppedFromMonth) },
             schedules = snapshot.schedules.map { IncomeSchedule(it.id, it.sourceId, it.startsMonth, it.amountMinor.toLongExact("income schedule ${it.id}")) },
             overrides = snapshot.overrides.map { IncomeOverride(it.id, it.sourceId, it.budgetMonth, it.amountMinor.toLongExact("income override ${it.id}")) },
-            recurringExpenses = snapshot.recurringExpenses.map { RecurringExpense(it.id, it.name, it.stoppedFromMonth) },
+            recurringExpenses = snapshot.recurringExpenses.map { RecurringExpense(it.id, it.name, it.stoppedFromMonth, it.chargeDay) },
             recurringExpenseSchedules = snapshot.recurringExpenseSchedules.map { RecurringExpenseSchedule(it.id, it.recurringExpenseId, it.startsMonth, it.amountMinor.toLongExact("recurring expense schedule ${it.id}"), payment(it.paymentMethod)) },
             recurringExpenseOverrides = snapshot.recurringExpenseOverrides.map { RecurringExpenseOverride(it.id, it.recurringExpenseId, it.budgetMonth, it.amountMinor.toLongExact("recurring expense override ${it.id}")) },
             expenses = snapshot.expenses.map { Expense(it.id, it.amountMinor.toLongExact("expense ${it.id}"), it.occurredOn, payment(it.paymentMethod), it.description) },
+            investmentSchedules = snapshot.investmentSchedules.map { InvestmentSchedule(it.id, it.startsMonth, it.rateBasisPoints) },
         )
     }
 
     private fun validate(snapshot: PortableLedger) {
-        if (snapshot.formatVersion != 2) throw FinanceException("Unsupported format version '${snapshot.formatVersion}'; expected 2")
+        if (snapshot.formatVersion !in SUPPORTED_FORMATS) throw FinanceException("Unsupported format version '${snapshot.formatVersion}'; expected one of $SUPPORTED_FORMATS")
         if (snapshot.ledgerId.isBlank()) throw FinanceException("Invalid ledger ID '${snapshot.ledgerId}'; expected a nonempty ID")
         if (snapshot.checkpointId.isBlank()) throw FinanceException("Invalid checkpoint ID '${snapshot.checkpointId}'; expected a nonempty ID")
         if (!snapshot.currencyCode.matches(Regex("[A-Z]{3}"))) throw FinanceException("Invalid currency '${snapshot.currencyCode}'; expected an uppercase three-letter code")
@@ -152,6 +167,7 @@ object PortableLedgerCodec {
         validateRecurringSchedules(snapshot)
         validateRecurringOverrides(snapshot)
         snapshot.expenses.forEach(::validateExpense)
+        validateInvestmentSchedules(snapshot.investmentSchedules)
         validateReferences(snapshot)
         validateCounts(snapshot)
     }
@@ -164,6 +180,17 @@ object PortableLedgerCodec {
         requireCount(snapshot.recurringExpenseSchedules.size, "recurring expense schedules")
         requireCount(snapshot.recurringExpenseOverrides.size, "recurring expense overrides")
         requireCount(snapshot.expenses.size, "expenses")
+        requireCount(snapshot.investmentSchedules.size, "investment schedules")
+    }
+
+    private fun validateInvestmentSchedules(schedules: List<PortableInvestmentSchedule>) {
+        schedules.forEach { schedule ->
+            requireIdentifier(schedule.id, "investment schedule")
+            validateMonth(schedule.startsMonth, "investment schedule ${schedule.id}")
+            RateRules.requireRate(schedule.rateBasisPoints)
+        }
+        requireUnique(schedules.map { it.id }, "investment schedule IDs")
+        requireUnique(schedules.map { it.startsMonth }, "investment schedule months")
     }
 
     private fun validateSources(sources: List<PortableSource>) {
@@ -191,7 +218,7 @@ object PortableLedgerCodec {
     }
 
     private fun validateRecurringExpenses(snapshot: PortableLedger) {
-        snapshot.recurringExpenses.forEach { expense -> requireIdentifier(expense.id, "recurring expense"); if (expense.name.isBlank()) throw FinanceException("Invalid recurring expense '${expense.id}'; expected a nonempty name"); expense.stoppedFromMonth?.let { validateMonth(it, "recurring expense ${expense.id} stop") } }
+        snapshot.recurringExpenses.forEach { expense -> requireIdentifier(expense.id, "recurring expense"); if (expense.name.isBlank()) throw FinanceException("Invalid recurring expense '${expense.id}'; expected a nonempty name"); expense.stoppedFromMonth?.let { validateMonth(it, "recurring expense ${expense.id} stop") }; expense.chargeDay?.let(CalendarRules::requireChargeDay) }
         requireUnique(snapshot.recurringExpenses.map { it.id }, "recurring expense IDs")
     }
 
@@ -233,7 +260,8 @@ object PortableLedgerCodec {
     private fun source(source: IncomeSource) = PortableSource(source.id, source.name, source.stoppedFromMonth)
     private fun schedule(schedule: IncomeSchedule) = PortableSchedule(schedule.id, schedule.sourceId, schedule.startsMonth, schedule.amountMinor.toString())
     private fun override(override: IncomeOverride) = PortableOverride(override.id, override.sourceId, override.budgetMonth, override.amountMinor.toString())
-    private fun recurringExpense(expense: RecurringExpense) = PortableRecurringExpense(expense.id, expense.name, expense.stoppedFromMonth)
+    private fun recurringExpense(expense: RecurringExpense) = PortableRecurringExpense(expense.id, expense.name, expense.stoppedFromMonth, expense.chargeDay)
+    private fun investmentSchedule(schedule: InvestmentSchedule) = PortableInvestmentSchedule(schedule.id, schedule.startsMonth, schedule.rateBasisPoints)
     private fun recurringSchedule(schedule: RecurringExpenseSchedule) = PortableRecurringExpenseSchedule(schedule.id, schedule.recurringExpenseId, schedule.startsMonth, schedule.amountMinor.toString(), schedule.paymentMethod.name)
     private fun recurringOverride(override: RecurringExpenseOverride) = PortableRecurringExpenseOverride(override.id, override.recurringExpenseId, override.budgetMonth, override.amountMinor.toString())
     private fun expense(expense: Expense) = PortableExpense(expense.id, expense.amountMinor.toString(), expense.occurredOn, expense.paymentMethod.name, expense.description)
@@ -249,6 +277,8 @@ object PortableLedgerCodec {
     private fun Long.requirePositive(label: String) { if (this <= 0) throw FinanceException("Invalid amount '$this' for $label; expected positive minor units") }
     private fun Long.requireNonNegative(label: String) { if (this < 0) throw FinanceException("Invalid amount '$this' for $label; expected zero or positive minor units") }
 
+    private const val CURRENT_FORMAT = 3
+    private val SUPPORTED_FORMATS = setOf(2, CURRENT_FORMAT)
     private const val MAX_DOCUMENT_CHARS = 4_000_000
     private const val MAX_RECORDS = 10_000
     private const val MAX_IDENTIFIER_CHARS = 128

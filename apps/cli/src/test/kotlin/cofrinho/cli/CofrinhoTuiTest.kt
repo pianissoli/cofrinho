@@ -146,14 +146,15 @@ class CofrinhoTuiTest {
     @Test
     fun tallRecurringListDoesNotOverwriteItsActionsOrSelection() = withTemporaryDirectory("cofrinho-tui-tall-") { directory ->
         val database = directory.resolve("ledger.sqlite")
-        val recurring = (0..29).map { RecurringExpense("item-$it", "item-$it") }
+        // Zero-padded so name ordering (fixed costs sort by charge day, then name) matches numeric order.
+        val recurring = (0..29).map { RecurringExpense("item-$it", "item-%02d".format(it)) }
         val schedules = recurring.map { RecurringExpenseSchedule("schedule-${it.id}", it.id, "2026-11", 100) }
         writeLedger(database, Ledger("ledger", "BRL", 2, recurringExpenses = recurring, recurringExpenseSchedules = schedules))
         val keys = buildList { add(character('r')); repeat(29) { add(character('j')) }; add(character('q')) }
         val terminal = RecordingTerminal(keys, TerminalSize(100, 40))
         CofrinhoTui(database, { terminal }, MutableClock("2026-11-03"), FakeBackupPort()).run()
         val last = terminal.frames.last()
-        (1..29).forEach { assertTrue(last.rows.getValue(5 + it).contains("item-$it ")) }
+        (1..29).forEach { assertTrue(last.rows.getValue(5 + it).contains("item-%02d ".format(it))) }
         assertTrue(last.rows.getValue(35).contains("o override month"))
         assertEquals(setOf(34), last.boldRows)
     }

@@ -35,7 +35,7 @@ class LedgerServiceTest {
         service.addIncomeSource("Salary", 300_000, "2026-10")
         service.addRecurringExpense("Rent", 100_000, "2026-10")
         service.addExpense(50_000, "2026-10-20")
-        assertEquals(300_000, service.summary("2026-11").budgetMinor)
+        assertEquals(300_000, service.summary("2026-11").incomeMinor)
         assertEquals(100_000, service.summary("2026-11").recurringMinor)
         assertEquals(200_000, service.summary("2026-11").availableMinor)
         assertEquals(150_000, service.summary("2026-10").availableMinor)

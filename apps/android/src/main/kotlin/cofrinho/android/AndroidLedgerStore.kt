@@ -6,6 +6,7 @@ import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import cofrinho.finance.Ledger
 import cofrinho.finance.LedgerStore
 import cofrinho.finance.TransferState
+import cofrinho.storage.LedgerSchema
 import cofrinho.storage.SqlDelightLedgerStore
 import cofrinho.storage.db.CofrinhoDatabase
 
@@ -34,7 +35,7 @@ class AndroidLedgerStore(context: Context) : LedgerStore {
                 } finally {
                     cursor.close()
                 }
-                if (generation != 3) throw incompatible(file.path, "schema generation '$generation'")
+                if (generation !in LedgerSchema.openableGenerations) throw incompatible(file.path, "schema generation '$generation'")
             } catch (error: IllegalStateException) {
                 throw error
             } catch (error: Exception) {
@@ -46,7 +47,7 @@ class AndroidLedgerStore(context: Context) : LedgerStore {
     }
 
     private fun incompatible(path: String, detail: String): IllegalStateException =
-        IllegalStateException("Incompatible ledger database '$path'; $detail; expected schema generation 3")
+        IllegalStateException("Incompatible ledger database '$path'; $detail; expected schema generation in ${LedgerSchema.openableGenerations}")
 
     override fun read(): Ledger = delegate.read()
 

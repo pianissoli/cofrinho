@@ -4,6 +4,7 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import cofrinho.finance.Ledger
 import cofrinho.finance.LedgerStore
 import cofrinho.finance.TransferState
+import cofrinho.storage.LedgerSchema
 import cofrinho.storage.SqlDelightLedgerStore
 import cofrinho.storage.db.CofrinhoDatabase
 import java.nio.file.Files
@@ -68,7 +69,7 @@ class JdbcLedgerStore(private val path: Path) : LedgerStore {
                     if (!rows.next()) null else rows.getInt(1)
                 }
             }
-            if (generation != 3) throw incompatible("schema generation '$generation', expected 3")
+            if (generation !in LedgerSchema.openableGenerations) throw incompatible("schema generation '$generation', expected one of ${LedgerSchema.openableGenerations}")
         }
     }
 

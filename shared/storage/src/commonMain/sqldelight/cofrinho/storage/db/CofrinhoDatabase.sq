@@ -1,6 +1,6 @@
 CREATE TABLE schema_marker (
     marker_id INTEGER NOT NULL PRIMARY KEY CHECK(marker_id = 1),
-    generation INTEGER NOT NULL CHECK(generation = 3)
+    generation INTEGER NOT NULL CHECK(generation = 4)
 );
 
 CREATE TABLE ledger_metadata (
@@ -35,7 +35,14 @@ CREATE TABLE income_override (
 CREATE TABLE recurring_expense (
     recurring_expense_id TEXT NOT NULL PRIMARY KEY,
     name TEXT NOT NULL,
-    stopped_from_month TEXT
+    stopped_from_month TEXT,
+    charge_day INTEGER CHECK(charge_day IS NULL OR charge_day BETWEEN 1 AND 31)
+);
+
+CREATE TABLE investment_schedule (
+    schedule_id TEXT NOT NULL PRIMARY KEY,
+    starts_month TEXT NOT NULL UNIQUE,
+    rate_basis_points INTEGER NOT NULL CHECK(rate_basis_points BETWEEN 0 AND 10000)
 );
 
 CREATE TABLE recurring_expense_schedule (
@@ -96,7 +103,7 @@ selectSchemaMarker:
 SELECT generation FROM schema_marker WHERE marker_id = 1;
 
 insertSchemaMarker:
-INSERT OR IGNORE INTO schema_marker(marker_id, generation) VALUES (1, 3);
+INSERT OR IGNORE INTO schema_marker(marker_id, generation) VALUES (1, 4);
 
 selectLedger:
 SELECT ledger_id, currency_code, currency_scale, revision FROM ledger_metadata;
@@ -111,7 +118,10 @@ selectOverrides:
 SELECT override_id, source_id, budget_month, amount_minor FROM income_override;
 
 selectRecurringExpenses:
-SELECT recurring_expense_id, name, stopped_from_month FROM recurring_expense;
+SELECT recurring_expense_id, name, stopped_from_month, charge_day FROM recurring_expense;
+
+selectInvestmentSchedules:
+SELECT schedule_id, starts_month, rate_basis_points FROM investment_schedule;
 
 selectRecurringExpenseSchedules:
 SELECT schedule_id, recurring_expense_id, starts_month, amount_minor, payment_method
@@ -137,6 +147,9 @@ VALUES (1, ?, ?, ?, ?, ?, ?);
 
 deleteExpenses:
 DELETE FROM expense;
+
+deleteInvestmentSchedules:
+DELETE FROM investment_schedule;
 
 deleteRecurringExpenseOverrides:
 DELETE FROM recurring_expense_override;
@@ -173,7 +186,10 @@ insertOverride:
 INSERT INTO income_override(override_id, source_id, budget_month, amount_minor) VALUES (?, ?, ?, ?);
 
 insertRecurringExpense:
-INSERT INTO recurring_expense(recurring_expense_id, name, stopped_from_month) VALUES (?, ?, ?);
+INSERT INTO recurring_expense(recurring_expense_id, name, stopped_from_month, charge_day) VALUES (?, ?, ?, ?);
+
+insertInvestmentSchedule:
+INSERT INTO investment_schedule(schedule_id, starts_month, rate_basis_points) VALUES (?, ?, ?);
 
 insertRecurringExpenseSchedule:
 INSERT INTO recurring_expense_schedule(schedule_id, recurring_expense_id, starts_month, amount_minor, payment_method)

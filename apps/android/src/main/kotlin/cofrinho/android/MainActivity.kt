@@ -135,10 +135,10 @@ private fun OverviewScreen(ledger: Ledger, store: AndroidLedgerStore, runAction:
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { TextButton(onClick = { month = shiftMonth(month, -1) }) { Text("‹") }; Text(month); TextButton(onClick = { month = shiftMonth(month, 1) }) { Text("›") } }
         Text("Available", style = MaterialTheme.typography.labelMedium)
         Text(formatMoney(summary.availableMinor, ledger.currencyScale), style = MaterialTheme.typography.displaySmall)
-        if (summary.budgetMinor == 0L) Text("No budget defined")
+        if (summary.incomeMinor == 0L) Text("No budget defined")
         if (summary.availableMinor < 0L) Text("Overcommitted", color = MaterialTheme.colorScheme.error)
-        Text("Income ${formatMoney(summary.budgetMinor, ledger.currencyScale)} · recurring ${formatMoney(summary.recurringMinor, ledger.currencyScale)} · variable ${formatMoney(summary.spentMinor, ledger.currencyScale)}")
-        val progress = if (summary.budgetMinor > 0) (summary.usedMinor.toDouble() / summary.budgetMinor).toFloat().coerceIn(0f, 1f) else 0f
+        Text("Income ${formatMoney(summary.incomeMinor, ledger.currencyScale)} · recurring ${formatMoney(summary.recurringMinor, ledger.currencyScale)} · variable ${formatMoney(summary.spentMinor, ledger.currencyScale)}")
+        val progress = if (summary.incomeMinor > 0) (summary.usedMinor.toDouble() / summary.incomeMinor).toFloat().coerceIn(0f, 1f) else 0f
         LinearProgressIndicator(progress = progress, modifier = Modifier.fillMaxWidth())
         Text("Used ${formatMoney(summary.usedMinor, ledger.currencyScale)} · Credit ${formatMoney(summary.creditSpentMinor, ledger.currencyScale)} · Debit ${formatMoney(summary.debitSpentMinor, ledger.currencyScale)}")
         summary.dailySpending.forEach { day -> Text("${day.date}: ${formatMoney(day.amountMinor, ledger.currencyScale)}") }

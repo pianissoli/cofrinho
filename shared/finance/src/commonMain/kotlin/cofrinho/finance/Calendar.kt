@@ -29,6 +29,11 @@ object CalendarRules {
         }
     }
 
+    /** Day of month a fixed cost is billed; 31 means the last day in shorter months. Example: requireChargeDay(5). */
+    fun requireChargeDay(day: Int) {
+        if (day !in 1..31) throw FinanceException("Invalid charge day '$day'; expected a day of month from 1 to 31")
+    }
+
     fun compareMonths(left: String, right: String): Int {
         requireMonth(left)
         requireMonth(right)

@@ -57,12 +57,12 @@ class CofrinhoCli(private val databasePath: Path) {
         val scale = session.store.read().currencyScale
         if (args.remove("--json")) return printBudgetJson(summary, scale)
         println("Budget for $month")
-        println("  income          ${money(summary.budgetMinor, scale)}")
+        println("  income          ${money(summary.incomeMinor, scale)}")
         println("  recurring       ${money(summary.recurringMinor, scale)}")
         println("  variable        ${money(summary.spentMinor, scale)}")
         println("  used            ${money(summary.usedMinor, scale)}")
         println("  available       ${money(summary.availableMinor, scale)}")
-        if (summary.budgetMinor == 0L) println("  status          No budget defined")
+        if (summary.incomeMinor == 0L) println("  status          No budget defined")
         if (summary.availableMinor < 0L) println("  status          Overcommitted")
         println("  credit          ${money(summary.creditSpentMinor, scale)}")
         println("  debit           ${money(summary.debitSpentMinor, scale)}")
@@ -281,14 +281,14 @@ class CofrinhoCli(private val databasePath: Path) {
         println(buildJsonObject {
             put("report_version", 2)
             put("month", summary.month)
-            put("budget", money(summary.budgetMinor, scale))
+            put("budget", money(summary.incomeMinor, scale))
             put("spent", money(summary.spentMinor, scale))
             put("recurring", money(summary.recurringMinor, scale))
             put("used", money(summary.usedMinor, scale))
             put("available", money(summary.availableMinor, scale))
             put("credit", money(summary.creditSpentMinor, scale))
             put("debit", money(summary.debitSpentMinor, scale))
-            put("status", when { summary.budgetMinor == 0L -> "NO_BUDGET"; summary.availableMinor < 0L -> "OVERCOMMITTED"; else -> "OK" })
+            put("status", when { summary.incomeMinor == 0L -> "NO_BUDGET"; summary.availableMinor < 0L -> "OVERCOMMITTED"; else -> "OK" })
         })
     }
 }

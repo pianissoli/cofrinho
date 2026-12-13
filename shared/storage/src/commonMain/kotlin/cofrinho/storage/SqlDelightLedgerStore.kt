@@ -5,6 +5,7 @@ import cofrinho.finance.Expense
 import cofrinho.finance.IncomeOverride
 import cofrinho.finance.IncomeSchedule
 import cofrinho.finance.IncomeSource
+import cofrinho.finance.InvestmentSchedule
 import cofrinho.finance.Ledger
 import cofrinho.finance.LedgerStore
 import cofrinho.finance.PaymentMethod
@@ -21,9 +22,10 @@ class SqlDelightLedgerStore(driver: SqlDriver) : LedgerStore {
 
     init {
         driver.execute(null, "PRAGMA foreign_keys = ON", 0)
+        LedgerSchemaMigration.migrate(driver)
         queries.insertSchemaMarker()
         val generation = queries.selectSchemaMarker().executeAsOneOrNull()
-        check(generation == 3L) { "Incompatible ledger schema generation '$generation'; expected 3" }
+        check(generation == LedgerSchema.generation.toLong()) { "Incompatible ledger schema generation '$generation'; expected ${LedgerSchema.generation}" }
     }
 
     override fun read(): Ledger {
@@ -40,6 +42,7 @@ class SqlDelightLedgerStore(driver: SqlDriver) : LedgerStore {
             recurringExpenseOverrides = readRecurringExpenseOverrides(),
             expenses = readExpenses(),
             revision = metadata.revision,
+            investmentSchedules = readInvestmentSchedules(),
         )
     }
 
@@ -79,6 +82,7 @@ class SqlDelightLedgerStore(driver: SqlDriver) : LedgerStore {
 
     private fun replaceRows(ledger: Ledger) {
         queries.deleteExpenses()
+        queries.deleteInvestmentSchedules()
         queries.deleteRecurringExpenseOverrides()
         queries.deleteRecurringExpenseSchedules()
         queries.deleteRecurringExpenses()
@@ -90,9 +94,10 @@ class SqlDelightLedgerStore(driver: SqlDriver) : LedgerStore {
         ledger.sources.forEach { queries.insertSource(it.id, it.name, it.stoppedFromMonth) }
         ledger.schedules.forEach { queries.insertSchedule(it.id, it.sourceId, it.startsMonth, it.amountMinor) }
         ledger.overrides.forEach { queries.insertOverride(it.id, it.sourceId, it.budgetMonth, it.amountMinor) }
-        ledger.recurringExpenses.forEach { queries.insertRecurringExpense(it.id, it.name, it.stoppedFromMonth) }
+        ledger.recurringExpenses.forEach { queries.insertRecurringExpense(it.id, it.name, it.stoppedFromMonth, it.chargeDay?.toLong()) }
         ledger.recurringExpenseSchedules.forEach { schedule -> queries.insertRecurringExpenseSchedule(schedule.id, schedule.recurringExpenseId, schedule.startsMonth, schedule.amountMinor, schedule.paymentMethod.name) }
         ledger.recurringExpenseOverrides.forEach { override -> queries.insertRecurringExpenseOverride(override.id, override.recurringExpenseId, override.budgetMonth, override.amountMinor) }
+        ledger.investmentSchedules.forEach { queries.insertInvestmentSchedule(it.id, it.startsMonth, it.rateBasisPoints.toLong()) }
         ledger.expenses.forEach { expense -> queries.insertExpense(expense.id, expense.amountMinor, expense.occurredOn, expense.paymentMethod.name, expense.description) }
     }
 
@@ -107,7 +112,9 @@ class SqlDelightLedgerStore(driver: SqlDriver) : LedgerStore {
 
     private fun readOverrides(): List<IncomeOverride> = queries.selectOverrides().executeAsList().map { IncomeOverride(it.override_id, it.source_id, it.budget_month, it.amount_minor) }
 
-    private fun readRecurringExpenses(): List<RecurringExpense> = queries.selectRecurringExpenses().executeAsList().map { RecurringExpense(it.recurring_expense_id, it.name, it.stopped_from_month) }
+    private fun readRecurringExpenses(): List<RecurringExpense> = queries.selectRecurringExpenses().executeAsList().map { RecurringExpense(it.recurring_expense_id, it.name, it.stopped_from_month, it.charge_day?.toInt()) }
+
+    private fun readInvestmentSchedules(): List<InvestmentSchedule> = queries.selectInvestmentSchedules().executeAsList().map { InvestmentSchedule(it.schedule_id, it.starts_month, it.rate_basis_points.toInt()) }
 
     private fun readRecurringExpenseSchedules(): List<RecurringExpenseSchedule> = queries.selectRecurringExpenseSchedules().executeAsList().map { RecurringExpenseSchedule(it.schedule_id, it.recurring_expense_id, it.starts_month, it.amount_minor, PaymentMethod.valueOf(it.payment_method)) }
 

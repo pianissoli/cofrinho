@@ -22,10 +22,19 @@ data class IncomeOverride(
     val amountMinor: Long,
 )
 
+/** A fixed cost such as rent. chargeDay is the day of month it is billed (1-31), or null when it has none. */
 data class RecurringExpense(
     val id: String,
     val name: String,
     val stoppedFromMonth: String? = null,
+    val chargeDay: Int? = null,
+)
+
+/** Share of monthly income set aside for investing, in basis points (2100 = 21.00%), effective from startsMonth. */
+data class InvestmentSchedule(
+    val id: String,
+    val startsMonth: String,
+    val rateBasisPoints: Int,
 )
 
 data class RecurringExpenseSchedule(
@@ -58,6 +67,17 @@ data class ResolvedRecurringExpense(
     val amountMinor: Long,
     val paymentMethod: PaymentMethod,
     val stoppedFromMonth: String? = null,
+    val chargeDay: Int? = null,
+) {
+    val isStopped: Boolean get() = stoppedFromMonth?.let { CalendarRules.compareMonths(budgetMonth, it) >= 0 } ?: false
+}
+
+data class ResolvedIncome(
+    val id: String,
+    val name: String,
+    val budgetMonth: String,
+    val amountMinor: Long,
+    val stoppedFromMonth: String? = null,
 ) {
     val isStopped: Boolean get() = stoppedFromMonth?.let { CalendarRules.compareMonths(budgetMonth, it) >= 0 } ?: false
 }
@@ -74,19 +94,28 @@ data class Ledger(
     val recurringExpenseOverrides: List<RecurringExpenseOverride> = emptyList(),
     val expenses: List<Expense> = emptyList(),
     val revision: Long = 0,
+    val investmentSchedules: List<InvestmentSchedule> = emptyList(),
 )
 
+/**
+ * Month totals following the cash-flow sheet: income minus investing minus fixed costs is what can be
+ * spent on variable expenses; available is what is left of it after variable spending.
+ * Example: BudgetSummary("2026-12", incomeMinor = 551906, investedMinor = 115900, recurringMinor = 353233, spentMinor = 0).spendableMinor == 82773.
+ */
 data class BudgetSummary(
     val month: String,
-    val budgetMinor: Long,
+    val incomeMinor: Long,
     val spentMinor: Long,
     val recurringMinor: Long,
     val dailySpending: List<DailySpending> = emptyList(),
     val creditSpentMinor: Long = 0,
     val debitSpentMinor: Long = 0,
+    val investedMinor: Long = 0,
+    val investmentRateBasisPoints: Int = 0,
 ) {
     val usedMinor: Long get() = checkedAdd(spentMinor, recurringMinor)
-    val availableMinor: Long get() = checkedSubtract(budgetMinor, usedMinor)
+    val spendableMinor: Long get() = checkedSubtract(checkedSubtract(incomeMinor, investedMinor), recurringMinor)
+    val availableMinor: Long get() = checkedSubtract(spendableMinor, spentMinor)
 
     private fun checkedAdd(left: Long, right: Long): Long {
         if (right > 0 && left > Long.MAX_VALUE - right) throw FinanceException("Amount overflow '$left + $right'; expected signed 64-bit minor units")
