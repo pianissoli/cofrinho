@@ -1,9 +1,12 @@
 package cofrinho.cli
 
+import cofrinho.cli.tui.CostSubject
+import cofrinho.cli.tui.DraftField
 import cofrinho.cli.tui.RecurringDraft
 import cofrinho.cli.tui.RecurringFormMode
 import cofrinho.cli.tui.TerminalKey
 import cofrinho.cli.tui.TerminalKeyKind
+import cofrinho.cli.tui.appendDecimal
 import cofrinho.cli.tui.focusStep
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -58,5 +61,45 @@ class RecurringDraftTest {
         assertEquals(1, TerminalKey(TerminalKeyKind.TAB).focusStep(true))
         assertEquals(-1, TerminalKey(TerminalKeyKind.UP).focusStep(true))
         assertEquals(0, TerminalKey(TerminalKeyKind.ENTER).focusStep(false))
+    }
+}
+
+class CostDraftFieldsTest {
+    @Test
+    fun fieldsDependOnSubjectAndMode() {
+        val add = RecurringDraft(RecurringFormMode.ADD, null, "2026-11")
+        assertEquals(listOf(DraftField.NAME, DraftField.AMOUNT, DraftField.DAY, DraftField.MONTH, DraftField.PAYMENT), add.fields)
+        assertEquals(7, add.focusCount)
+        assertEquals(listOf(DraftField.NAME), RecurringDraft(RecurringFormMode.EDIT, "s", "2026-11", subject = CostSubject.INCOME).fields)
+        assertEquals(listOf(DraftField.RATE, DraftField.MONTH), RecurringDraft(RecurringFormMode.ADD, null, "2026-11", subject = CostSubject.INVESTING).fields)
+    }
+
+    @Test
+    fun dayAcceptsTwoDigitsAndPrefilledDayIsReplaced() {
+        val draft = RecurringDraft(RecurringFormMode.EDIT, "rent", "2026-11", initialValues = mapOf(DraftField.NAME to "Rent", DraftField.DAY to "5"))
+        draft.focus = 1
+        "x72".forEach { draft.append(it, 2) }
+        assertEquals("72", draft.day)
+        draft.append('9', 2)
+        assertEquals("72", draft.day)
+        draft.backspace()
+        draft.backspace()
+        assertEquals("", draft.day)
+    }
+
+    @Test
+    fun rateAllowsTwoDecimalsAndReplacesPrefill() {
+        val draft = RecurringDraft(RecurringFormMode.ADD, null, "2026-11", subject = CostSubject.INVESTING, initialValues = mapOf(DraftField.RATE to "10.00"))
+        "21.567".forEach { draft.append(it, 2) }
+        assertEquals("21.56", draft.rate)
+    }
+
+    @Test
+    fun appendDecimalHonorsScale() {
+        assertEquals("1.5", appendDecimal("1.", '5', 2))
+        assertEquals("1.55", appendDecimal("1.55", '9', 2))
+        assertEquals("", appendDecimal("", '.', 2))
+        assertEquals("12", appendDecimal("1", '2', 0))
+        assertEquals("12", appendDecimal("12", '.', 0))
     }
 }

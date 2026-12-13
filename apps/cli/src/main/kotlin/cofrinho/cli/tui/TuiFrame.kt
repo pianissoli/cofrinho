@@ -1,5 +1,6 @@
 package cofrinho.cli.tui
 
+import cofrinho.finance.ResolvedIncome
 import cofrinho.finance.ResolvedRecurringExpense
 import com.googlecode.lanterna.TerminalSize
 
@@ -24,33 +25,60 @@ internal class TuiFrame(private val terminal: TerminalPort, val size: TerminalSi
         line(size.rows - 4, "Notice: $message")
     }
 
+    /** Shows a pending confirmation prompt in place of the notice, so the question is never hidden. */
+    fun feedback(notice: String?, prompt: String?) {
+        if (prompt != null) line(size.rows - 4, prompt, true) else notice(notice)
+    }
+
     fun listCapacity(firstRow: Int): Int = (size.rows - 5 - firstRow).coerceAtLeast(1)
 
     fun actions(value: String): Unit = line(size.rows - 5, value)
 
     fun footer(value: String): Unit = line(size.rows - 2, value)
 
-    fun recurringRow(row: Int, expense: ResolvedRecurringExpense, amount: String, selected: Boolean) {
+    fun fixedCostRow(row: Int, expense: ResolvedRecurringExpense, amount: String, selected: Boolean) {
         val marker = if (selected) ">" else " "
-        val stop = expense.stoppedFromMonth?.let { if (expense.isStopped) "stopped $it" else "stops $it" }.orEmpty()
-        line(row, "$marker ${expense.name.padEnd(20)} ${amount.padStart(12)} ${expense.paymentMethod.name.lowercase()} $stop", selected)
+        val day = (expense.chargeDay?.toString() ?: "-").padStart(2)
+        val stop = stopText(expense.isStopped, expense.stoppedFromMonth)
+        line(row, "$marker $day ${expense.name.padEnd(20)} ${amount.padStart(12)} ${expense.paymentMethod.name.lowercase().padEnd(6)} $stop", selected)
     }
 
-    fun recurringForm(draft: RecurringDraft) {
-        line(2, when (draft.mode) { RecurringFormMode.ADD -> "New recurring expense"; RecurringFormMode.CHANGE -> "Change recurring expense"; RecurringFormMode.OVERRIDE -> "Override one month" })
-        if (draft.mode == RecurringFormMode.ADD) field(4, "Name", draft.name, draft.focus == 0)
-        field(5, "Amount", draft.amount, draft.focus == if (draft.mode == RecurringFormMode.ADD) 1 else 0)
-        field(6, if (draft.mode == RecurringFormMode.OVERRIDE) "Budget month" else "Starting month", draft.fromMonth, draft.focus == if (draft.mode == RecurringFormMode.ADD) 2 else 1)
-        if (draft.mode != RecurringFormMode.OVERRIDE) field(7, "Payment", draft.payment.name.lowercase(), draft.focus == if (draft.mode == RecurringFormMode.ADD) 3 else 2)
-        button(9, "Save", draft.focus == draft.focusCount - 2)
-        button(10, "Cancel", draft.focus == draft.focusCount - 1)
-        line(12, if (draft.mode == RecurringFormMode.ADD) "Enter the monthly amount." else "Type to replace amount · Backspace to edit · Override 0 skips this month.")
+    fun incomeRow(row: Int, source: ResolvedIncome, amount: String, selected: Boolean) {
+        val marker = if (selected) ">" else " "
+        line(row, "$marker ${source.name.padEnd(20)} ${amount.padStart(12)} ${stopText(source.isStopped, source.stoppedFromMonth)}", selected)
+    }
+
+    private fun stopText(isStopped: Boolean, stoppedFromMonth: String?): String = when {
+        stoppedFromMonth == null -> ""
+        isStopped -> "stopped $stoppedFromMonth"
+        else -> "stops $stoppedFromMonth"
+    }
+
+    /** Lays out whatever fields the draft has, then Save and Cancel below them. */
+    fun costForm(draft: RecurringDraft) {
+        line(2, draft.title)
+        draft.fields.forEachIndexed { index, field -> field(4 + index, fieldLabel(field, draft.monthLabel), fieldText(draft, field), draft.focus == index) }
+        button(5 + draft.fields.size, "Save", draft.focus == draft.saveFocus)
+        button(6 + draft.fields.size, "Cancel", draft.focus == draft.cancelFocus)
+        line(8 + draft.fields.size, draft.hint)
         formHelp(draft.editing)
         if (draft.error != null) line(15, "Error: ${draft.error}")
     }
 
+    private fun fieldLabel(field: DraftField, monthLabel: String): String = when (field) {
+        DraftField.NAME -> "Name"
+        DraftField.AMOUNT -> "Amount"
+        DraftField.RATE -> "Rate %"
+        DraftField.DAY -> "Day (optional)"
+        DraftField.MONTH -> monthLabel
+        DraftField.PAYMENT -> "Payment"
+    }
+
+    private fun fieldText(draft: RecurringDraft, field: DraftField): String =
+        if (field == DraftField.PAYMENT) draft.payment.name.lowercase() else draft.value(field)
+
     fun expenseForm(draft: ExpenseDraft) {
-        line(2, "New expense")
+        line(2, draft.title)
         field(4, "Amount", draft.amount, draft.focus == 0)
         field(5, "Description", draft.description, draft.focus == 1)
         field(6, "Date", draft.date, draft.focus == 2)

@@ -67,7 +67,7 @@ class CofrinhoTuiTest {
         val keys = buildList {
             add(character('r')); add(character('a')); add(character('i'))
             "rent".forEach { add(character(it)) }
-            add(tab()); add(character('i')); add(character('1')); add(character('0')); repeat(3) { add(tab()) }
+            add(tab()); add(character('i')); add(character('1')); add(character('0')); repeat(4) { add(tab()) }
             add(enter()); add(character('o')); repeat(2) { add(tab()) }; add(enter()); add(character('q'))
         }
         CofrinhoTui(database, { RecordingTerminal(keys) }, MutableClock("2026-11-03"), FakeBackupPort()).run()
@@ -93,7 +93,7 @@ class CofrinhoTuiTest {
         val terminal = RecordingTerminal(listOf(character('n'), escape(), character('r'), character('q')))
         CofrinhoTui(database, { terminal }, MutableClock("2026-11-03"), FakeBackupPort()).run()
         val expenseFrame = terminal.frames.first { it.contains("New expense") }
-        val recurringFrame = terminal.frames.first { it.contains("Recurring expenses ·") }
+        val recurringFrame = terminal.frames.first { it.contains("Fixed costs ·") }
         assertFalse(expenseFrame.contains("Available"))
         assertFalse(recurringFrame.contains("Default date"))
         assertFalse(recurringFrame.contains("Variable expenses"))
@@ -128,7 +128,7 @@ class CofrinhoTuiTest {
         writeLedger(database, recurringLedger())
         val terminal = RecordingTerminal(listOf(character('r'), character('j'), character('q')))
         CofrinhoTui(database, { terminal }, MutableClock("2026-11-03"), FakeBackupPort()).run()
-        assertEquals(setOf(6), terminal.frames.first { it.contains("Recurring expenses ·") }.boldRows)
+        assertEquals(setOf(6), terminal.frames.first { it.contains("Fixed costs ·") }.boldRows)
         assertEquals(setOf(7), terminal.frames.last().boldRows)
     }
 
@@ -169,8 +169,8 @@ class CofrinhoTuiTest {
         val ledger = JdbcLedgerStore(database).read()
         assertTrue(terminal.frames.any { it.contains("Override saved for 2026-11") && it.rows.getValue(7).contains("0.00") })
         assertTrue(terminal.frames.any { it.contains("Override cleared for 2026-11") && it.rows.getValue(7).contains("20.00") })
-        assertTrue(terminal.frames.last().contains("Recurring expense stopped from 2026-11"))
-        assertTrue(terminal.frames.any { it.contains("Recurring expenses · 2026-12") && it.rows.getValue(7).contains("0.00") })
+        assertTrue(terminal.frames.last().contains("Fixed cost stopped from 2026-11"))
+        assertTrue(terminal.frames.any { it.contains("Fixed costs · 2026-12") && it.rows.getValue(7).contains("0.00") })
         assertTrue(terminal.frames.last().rows.getValue(7).contains("20.00"))
         assertEquals("2026-11", ledger.recurringExpenses.single { it.id == "utilities" }.stoppedFromMonth)
         assertEquals(null, ledger.recurringExpenses.single { it.id == "rent" }.stoppedFromMonth)
@@ -215,7 +215,7 @@ class CofrinhoTuiTest {
         assertTrue(terminal.frames.last().contains("Stop undone; recurrence restored from 2026-12"))
         assertTrue(terminal.frames.last().rows.getValue(6).contains("100.00"))
         assertFalse(terminal.transcript().contains("Override one month"))
-        assertFalse(terminal.transcript().contains("Change recurring expense"))
+        assertFalse(terminal.transcript().contains("Change fixed cost"))
         val reopened = RecordingTerminal(listOf(character('r'), character('q')))
         CofrinhoTui(database, { reopened }, MutableClock("2026-12-17"), FakeBackupPort()).run()
         assertTrue(reopened.frames.last().rows.getValue(6).contains("100.00"))
@@ -248,13 +248,13 @@ class CofrinhoTuiTest {
         val keys = buildList {
             add(character('r')); add(character('a')); add(character('j')); add(character('k')); add(enter())
             "jacket".forEach { add(character(it)) }; add(escape()); add(character('j')); add(enter())
-            "2000".forEach { add(character(it)) }; add(character('k')); repeat(4) { add(character('j')) }; add(enter())
+            "2000".forEach { add(character(it)) }; add(character('k')); repeat(5) { add(character('j')) }; add(enter())
             add(arrowRight()); add(character('o')); add(character('k')); add(character('j')); add(enter())
             "1900".forEach { add(character(it)) }; repeat(2) { add(character('j')) }; add(enter()); add(character('q'))
         }
         val terminal = RecordingTerminal(keys)
         CofrinhoTui(database, { terminal }, MutableClock("2026-11-17"), FakeBackupPort()).run()
-        assertTrue(terminal.frames.any { it.contains("Recurring expenses · 2026-12") && it.rows.getValue(6).contains("2000.00") })
+        assertTrue(terminal.frames.any { it.contains("Fixed costs · 2026-12") && it.rows.getValue(6).contains("2000.00") })
         assertTrue(terminal.frames.last().rows.getValue(6).contains("1900.00"))
         val ledger = JdbcLedgerStore(database).read()
         assertEquals("jacket", ledger.recurringExpenses.single().name)
@@ -263,47 +263,6 @@ class CofrinhoTuiTest {
         assertEquals(190000L, ledger.recurringExpenseOverrides.single().amountMinor)
         assertEquals("2026-12", ledger.recurringExpenseOverrides.single().budgetMonth)
     }
-}
-
-private class MutableClock(private val date: String) : LedgerClock {
-    override fun today(): String = date
-    override fun nowUtc(): String = "${date}T12:00:00Z"
-}
-
-private class FakeBackupPort : DesktopBackupPort {
-    override fun beforeOperation(kind: String): Unit = Unit
-    override fun afterFinancialEdit(): Unit = Unit
-    override fun preserveConflict(contents: String, label: String): Unit = Unit
-    override fun preserveLocalConflict(): Unit = Unit
-    override fun ordinaryBackups(): List<Path> = emptyList()
-}
-
-private class RecordingTerminal(
-    private val keys: List<TerminalKey>,
-    private var currentSize: TerminalSize = TerminalSize(80, 24),
-) : TerminalPort {
-    private var index = 0
-    private val output = StringBuilder()
-    private val rows: MutableMap<Int, String> = mutableMapOf()
-    private val boldRows: MutableSet<Int> = mutableSetOf()
-    val frames: MutableList<RecordedFrame> = mutableListOf()
-    override fun start(): Unit = Unit
-    override fun stop(): Unit = Unit
-    override fun clear() { rows.clear(); boldRows.clear() }
-    override fun size(): TerminalSize = currentSize
-    override fun write(column: Int, row: Int, value: String, bold: Boolean) {
-        output.append(value).append('\n')
-        rows[row] = value
-        if (bold) boldRows.add(row) else boldRows.remove(row)
-    }
-    override fun flush() { frames.add(RecordedFrame(rows.toMap(), boldRows.toSet())) }
-    override fun readKey(): TerminalKey = keys.getOrElse(index++) { TerminalKey(TerminalKeyKind.EOF) }
-    override fun close(): Unit = Unit
-    fun transcript(): String = output.toString()
-}
-
-private data class RecordedFrame(val rows: Map<Int, String>, val boldRows: Set<Int>) {
-    fun contains(value: String): Boolean = rows.values.any { it.contains(value) }
 }
 
 private fun recurringLedger(): Ledger = Ledger(
@@ -315,24 +274,6 @@ private fun recurringLedger(): Ledger = Ledger(
     ),
 )
 
-private fun writeLedger(path: Path, ledger: Ledger, state: TransferState = TransferState()) {
-    val store = JdbcLedgerStore(path)
-    store.replace(ledger)
-    store.writeTransferState(state.copy(revision = ledger.revision))
-}
-
 private fun setupAndSaveKeys(amount: String): List<TerminalKey> = buildList {
     add(tab()); add(tab()); add(enter()); add(character('n')); add(character('i')); amount.forEach { add(character(it)) }; repeat(4) { add(tab()) }; add(enter()); add(character('q'))
-}
-
-private fun character(value: Char): TerminalKey = TerminalKey(TerminalKeyKind.CHARACTER, value)
-private fun tab(): TerminalKey = TerminalKey(TerminalKeyKind.TAB)
-private fun enter(): TerminalKey = TerminalKey(TerminalKeyKind.ENTER)
-private fun arrowRight(): TerminalKey = TerminalKey(TerminalKeyKind.RIGHT)
-private fun arrowLeft(): TerminalKey = TerminalKey(TerminalKeyKind.LEFT)
-private fun escape(): TerminalKey = TerminalKey(TerminalKeyKind.ESCAPE)
-
-private fun <T> withTemporaryDirectory(prefix: String, block: (Path) -> T): T {
-    val directory = Files.createTempDirectory(prefix)
-    return try { block(directory) } finally { Files.walk(directory).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } } }
 }
